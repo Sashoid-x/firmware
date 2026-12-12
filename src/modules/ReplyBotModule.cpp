@@ -16,6 +16,7 @@
 #include "NodeDB.h"
 #include "ReplyBotModule.h"
 #include "mesh/MeshTypes.h"
+#include "mesh/Router.h"
 #include <Arduino.h>
 #include <cctype>
 #include <cstring>
@@ -213,6 +214,8 @@ void ReplyBotModule::sendDm(const meshtastic_MeshPacket &rx, const char *text, b
     p->decoded.want_response = false;
     p->decoded.reply_id = rx.id;
     p->decoded.emoji = true;
+    p->decoded.has_bitfield = true;
+    p->decoded.bitfield |= BITFIELD_IS_AUTOMATION_MASK;
 
     size_t len = strlen(text);
     if (len > sizeof(p->decoded.payload.bytes)) {
