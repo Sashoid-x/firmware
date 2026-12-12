@@ -1,0 +1,75 @@
+name: Sync Upstream
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_branch:
+        description: "Branch in your fork to update"
+        required: true
+        type: string
+        default: "develop"
+      upstream_branch:
+        description: "Branch in meshtastic/firmware to merge from"
+        required: true
+        type: string
+        default: "develop"
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Check SYNC_TOKEN secret
+        env:
+          HAS_TOKEN: ${{ secrets.SYNC_TOKEN != '' }}
+        run: |
+          if [ "$HAS_TOKEN" != "true" ]; then
+            echo "::error::Secret SYNC_TOKEN is not set. Add a PAT with 'repo' and 'workflow' permissions in Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Checkout fork branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.target_branch }}
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_TOKEN }}
+
+      - name: Sync with upstream (preserving .github/workflows)
+        env:
+          TARGET_BRANCH: ${{ inputs.target_branch }}
+          UPSTREAM_BRANCH: ${{ inputs.upstream_branch }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          git fetch https://github.com/meshtastic/firmware.git "$UPSTREAM_BRANCH"
+
+          if git merge-base --is-ancestor FETCH_HEAD HEAD; then
+            echo "✅ Branch \`$TARGET_BRANCH\` is already up to date with \`upstream/$UPSTREAM_BRANCH\`." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # Merge without committing so we can discard any upstream workflow changes.
+          git merge --no-commit --no-ff FETCH_HEAD || true
+
+          # Restore .github/workflows/ to the exact state in this fork (drops upstream edits/new workflows).
+          git rm -rf --ignore-unmatch .github/workflows/
+          git checkout HEAD -- .github/workflows/
+
+          CONFLICTS=$(git diff --name-only --diff-filter=U)
+          if [ -n "$CONFLICTS" ]; then
+            echo "## ❌ Merge conflicts outside .github/workflows" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            echo "$CONFLICTS" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            git merge --abort
+            exit 1
+          fi
+
+          git commit -m "Merge upstream/$UPSTREAM_BRANCH into $TARGET_BRANCH (preserve fork workflows)"
+          git push origin "HEAD:$TARGET_BRANCH"
+
+          echo "✅ Synced \`$TARGET_BRANCH\` with \`upstream/$UPSTREAM_BRANCH\` (workflows preserved)." >> "$GITHUB_STEP_SUMMARY"
